@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jira Agent Runner</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; place-items: center; font: 14px system-ui, sans-serif; background: #0b0b0d; color: #a1a1aa; }
+  .spin { width: 28px; height: 28px; border: 3px solid #27272a; border-top-color: #a1a1aa; border-radius: 50%; animation: s 0.9s linear infinite; margin: 0 auto 14px; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  #err { color: #f87171; max-width: 40rem; white-space: pre-wrap; }
+</style>
+</head>
+<body><div style="text-align:center"><div class="spin"></div><div id="msg">Starting runner…</div></div></body>
+</html>
