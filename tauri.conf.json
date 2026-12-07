@@ -3,7 +3,7 @@
   "productName": "Leucobryum",
   "version": "0.1.0",
   "identifier": "io.github.adamfeiss.leucobryum",
-  "build": { "frontendDist": "./ui" },
+  "build": { "frontendDist": "./ui", "devUrl": "http://localhost:5175" },
   "app": {
     "withGlobalTauri": true,
     "windows": [

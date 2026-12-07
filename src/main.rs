@@ -14,6 +14,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, RunEvent, State};
 
 use instances::{Instance, Store, Target};
@@ -21,6 +22,8 @@ use instances::{Instance, Store, Target};
 /// The runner this app started for the open instance, if any.
 struct Runner(Mutex<Option<Child>>);
 struct Instances(Mutex<Store>);
+/// Where the window started: the bundled start page, or the Vite server under `cargo tauri dev`.
+struct StartUrl(url::Url);
 
 /// Where to find the runner binary: `JAR_BIN`, next to this executable, then `PATH`.
 fn runner_bin() -> PathBuf {
@@ -208,12 +211,38 @@ fn reachable(addr: &str, socket: Option<SocketAddr>) -> bool {
 fn show_instances(app: &AppHandle) {
     stop_runner(&app.state::<Runner>());
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.navigate(url::Url::parse("tauri://localhost/index.html?choose=1").unwrap());
+        let mut url = app.state::<StartUrl>().0.clone();
+        url.set_query(Some("choose=1"));
+        let _ = window.navigate(url);
     }
 }
 
 fn main() {
     let app = tauri::Builder::default()
+        // Runner pages show an instance switcher. The page cannot call the shell, so the shell hands it the list and
+        // the address of the start page, which opens the chosen instance (`?open=<name>`).
+        .on_page_load(|webview, payload| {
+            if payload.event() != PageLoadEvent::Finished {
+                return;
+            }
+            let app = webview.app_handle();
+            let start = app.state::<StartUrl>().0.clone();
+            if payload.url().origin() == start.origin() {
+                return;
+            }
+            let store = app.state::<Instances>();
+            let store = store.0.lock().unwrap();
+            let instances: Vec<_> = store
+                .instances
+                .iter()
+                .map(|i| {
+                    let kind = if matches!(i.target, Target::Local { .. }) { "local" } else { "remote" };
+                    serde_json::json!({ "name": i.name, "kind": kind })
+                })
+                .collect();
+            let info = serde_json::json!({ "start": start.as_str(), "instances": instances, "current": store.last });
+            let _ = webview.eval(format!("window.__JAR_SHELL__ = {info};"));
+        })
         .invoke_handler(tauri::generate_handler![
             list_instances,
             add_local,
@@ -225,6 +254,20 @@ fn main() {
             let path = app.path().app_config_dir()?.join("instances.json");
             app.manage(Instances(Mutex::new(Store::load(&path))));
             app.manage(Runner(Mutex::new(None)));
+            // Ctrl+C or SIGTERM kill the app before `RunEvent::Exit`, which would leave the runner behind.
+            let handle = app.handle().clone();
+            let mut signals = signal_hook::iterator::Signals::new([
+                signal_hook::consts::SIGINT,
+                signal_hook::consts::SIGTERM,
+            ])?;
+            std::thread::spawn(move || {
+                if signals.forever().next().is_some() {
+                    stop_runner(&handle.state::<Runner>());
+                    handle.exit(0);
+                }
+            });
+            let window = app.get_webview_window("main").ok_or("no main window")?;
+            app.manage(StartUrl(window.url()?));
 
             let switch = MenuItemBuilder::with_id("instances", "Switch instance…")
                 .accelerator("CmdOrCtrl+Shift+I")

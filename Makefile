@@ -2,7 +2,7 @@
 # Bundles need: cargo install tauri-cli --version '^2'
 RUNNER ?= $(HOME)/github/leucobryum
 
-.PHONY: run build bundle runner dev ui
+.PHONY: run build bundle runner dev dev-ui ui
 ui:         ## build the start page in the runner repo and copy it to ui/
 	cd $(RUNNER) && npm run build:launcher
 	rm -rf ui && cp -r $(RUNNER)/dist-launcher ui
@@ -20,3 +20,5 @@ dev:        ## build runner frontend and binary, start Postgres, run the desktop
 	cd $(RUNNER) && docker compose up -d postgres
 	$(MAKE) ui
 	JAR_BIN=$(RUNNER)/target/release/leucobryum JAR_DIR=$(RUNNER) cargo run
+dev-ui:     ## desktop window with hot reload for the start page and the runner pages
+	RUNNER=$(RUNNER) scripts/dev-ui.sh

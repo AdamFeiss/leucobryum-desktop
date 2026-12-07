@@ -16,6 +16,7 @@ Install the system libraries (Debian/Ubuntu):
 | --- | --- |
 | `make dev` | Builds the runner (frontend and binary), starts its Postgres container, runs the app. Use this day to day. |
 | `make ui` | Builds the start page in the runner repository and copies it to `ui/`. |
+| `make dev-ui` | Window with hot reload: the start page and the runner pages reload on every save. Uses the debug runner build, starts Postgres, stops leftover debug runners first, refuses to start twice, and removes `public/hot` of the runner repo on exit. |
 | `make run` | Builds the start page, then a dev run. Uses the runner from `JAR_BIN` or `PATH`. |
 | `make build` | Release binary in `target/release/`. |
 | `make bundle` | Builds the runner too, then `.deb` and AppImage (needs `cargo install tauri-cli --version '^2'`). |
@@ -33,6 +34,8 @@ The list is stored in `instances.json` in the app config directory (`~/.config/i
 The runner creates the database `jar_<name>` and the directory layout, and applies the migrations (see the runner's README, section Architecture).
 Instance settings such as the Jira credentials go in `<root>/.jar/.env`.
 Closing the window, or switching instance, stops the runner this app started.
+
+The sidebar of every runner page has an instance switcher. The app gives each page the instance list as `window.__JAR_SHELL__` after it loads. Choosing an instance sends the window to the start page with `?open=<name>`, which stops the current local runner and opens the other one. The page does not call the shell directly, so a remote runner cannot run shell commands.
 
 ## Settings (environment)
 
