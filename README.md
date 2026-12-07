@@ -50,7 +50,7 @@ Postgres must be running. A local instance uses the server in `DATABASE_URL`.
 
 ## Deployment status and open steps
 
-The `.deb` and the AppImage contain the shell and the runner binary only. These parts stay outside the package:
+The `.deb` and the AppImage contain the shell only. `make runner` copies the runner binary to `target/release/`, but `tauri.conf.json` does not list it, so it is not in the package (`dpkg -c` shows only the shell). The runner and these parts stay outside the package:
 
 | Part | Current state | Gap |
 | --- | --- | --- |
@@ -71,3 +71,19 @@ Open steps for an installable app:
 5. **Prerequisites.** List `claude`, `git`, `glab` and `docker` in `Depends` or `Recommends` of the `.deb`. Or check for them at start-up and show an error.
 
 For a shared team server, run the runner and Postgres on one host with `deploy/leucobryum.service` of the runner. The shell then only opens that URL.
+
+## Pipelines
+
+GitHub Actions, in `.github/workflows/`:
+
+- **CI** (`ci.yml`): on every push to `master` and on pull requests. `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test`.
+- **Release** (`release.yml`): on a tag `vX.Y.Z`. It checks that the tag is on `master` and matches the version in `Cargo.toml` and `tauri.conf.json`. Then it builds the runner and the start page, runs `make bundle BUNDLES=deb`, and publishes the `.deb` and `SHA256SUMS` as a GitHub release. Only a version tag on `master` makes a release; the AppImage is not part of it. The release notes name the runner commit that was built. A manual run (Actions > Release > Run workflow) builds the bundles as a downloadable artifact and publishes nothing.
+
+To release:
+
+```
+make release VERSION=0.2.0        # bumps the version, commits "Release 0.2.0", tags v0.2.0
+git push origin master v0.2.0     # the tag starts the pipeline
+```
+
+The runner repository is private. The release workflow needs a repository secret `RUNNER_REPO_TOKEN`: a fine-grained personal access token with read access to the contents of `AdamFeiss/leucobryum`.

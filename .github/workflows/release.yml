@@ -1,0 +1,124 @@
+name: Release
+
+# Push a tag `vX.Y.Z` that points into master (`make release VERSION=X.Y.Z` makes it). The workflow builds the Debian
+# package with the start page and the runner and attaches it to a GitHub release. Nothing else makes a release.
+#
+# The runner repository is private, so the workflow needs the secret RUNNER_REPO_TOKEN: a fine-grained personal access
+# token with read access to the contents of AdamFeiss/leucobryum.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      runner_ref:
+        description: Branch, tag or commit of the runner repository to bundle
+        default: master
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUNNER_REPO: AdamFeiss/leucobryum
+
+jobs:
+  verify:
+    name: Verify the tag
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: The tag is on master
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/master || { echo "::error::$GITHUB_REF_NAME is not on master"; exit 1; }
+      - name: The tag matches the versions in the files
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          cargo_version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          tauri_version=$(sed -n 's/.*"version": "\(.*\)".*/\1/p' tauri.conf.json | head -1)
+          echo "tag $version, Cargo.toml $cargo_version, tauri.conf.json $tauri_version"
+          [ "$version" = "$cargo_version" ] && [ "$version" = "$tauri_version" ] || { echo "::error::The tag and the version files differ"; exit 1; }
+
+  bundle:
+    name: Build the Debian package
+    needs: verify
+    # `verify` is skipped for a manual run: that run builds, but does not publish.
+    if: ${{ !cancelled() && (needs.verify.result == 'success' || needs.verify.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out the runner
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.RUNNER_REPO }}
+          ref: ${{ inputs.runner_ref || 'master' }}
+          token: ${{ secrets.RUNNER_REPO_TOKEN }}
+          path: runner
+
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libsoup-3.0-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev build-essential file
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: runner/package-lock.json
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            runner -> target
+          cache-on-failure: true
+
+      - name: Install the Tauri CLI
+        run: cargo install tauri-cli --version '^2' --locked
+
+      - name: Bundle
+        env:
+          # The runner's .cargo/config.toml puts build files in a shared local directory.
+          CARGO_BUILD_BUILD_DIR: "{workspace-root}/target"
+        run: make bundle BUNDLES=deb RUNNER="$GITHUB_WORKSPACE/runner"
+
+      - name: Collect the files
+        run: |
+          mkdir dist
+          cp target/release/bundle/deb/*.deb dist/
+          cd dist
+          # Names without spaces: the product name has one.
+          for f in *; do mv "$f" "$(echo "$f" | tr ' ' '-')" 2>/dev/null || true; done
+          sha256sum * > SHA256SUMS
+          echo "runner: $(git -C ../runner rev-parse HEAD)" > ../runner-commit.txt
+          ls -la
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundles
+          path: |
+            dist/*
+            runner-commit.txt
+
+  publish:
+    name: Publish the release
+    needs: bundle
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: bundles }
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            --notes "Bundled $(cat runner-commit.txt)." \
+            dist/*
