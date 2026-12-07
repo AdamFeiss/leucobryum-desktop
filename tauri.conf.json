@@ -5,7 +5,7 @@
   "identifier": "io.github.adamfeiss.leucobryum",
   "build": { "frontendDist": "./ui" },
   "app": {
-    "withGlobalTauri": false,
+    "withGlobalTauri": true,
     "windows": [
       { "label": "main", "title": "Leucobryum", "width": 1400, "height": 900, "url": "index.html" }
     ],

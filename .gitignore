@@ -1,1 +1,4 @@
 target/
+
+# Built from the runner repository by `make ui`
+/ui

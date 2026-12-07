@@ -6,27 +6,44 @@ The shell is a separate repository so the runner keeps its own dependencies. It 
 
 ## Build
 
+The start page is a Vue page of the runner repository (`launcher/`, built with `npm run build:launcher`). `make ui` builds it and copies it to `ui/`, which is not committed. `make run`, `make build`, `make bundle` and `make dev` call `make ui` first, so the runner repository must be next to this one (`RUNNER=...`).
+
 Install the system libraries (Debian/Ubuntu):
 
     sudo apt install build-essential libwebkit2gtk-4.1-dev libsoup-3.0-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
 
 | Command | Result |
 | --- | --- |
-| `make run` | Dev run. Uses the runner from `JAR_BIN` or `PATH`. |
+| `make dev` | Builds the runner (frontend and binary), starts its Postgres container, runs the app. Use this day to day. |
+| `make ui` | Builds the start page in the runner repository and copies it to `ui/`. |
+| `make run` | Builds the start page, then a dev run. Uses the runner from `JAR_BIN` or `PATH`. |
 | `make build` | Release binary in `target/release/`. |
 | `make bundle` | Builds the runner too, then `.deb` and AppImage (needs `cargo install tauri-cli --version '^2'`). |
+
+## Instances
+
+The app starts with a list of saved instances. The last opened one opens by default. **File > Switch instance** (Ctrl+Shift+I) returns to the list.
+The list is stored in `instances.json` in the app config directory (`~/.config/io.github.adamfeiss.leucobryum/`). It holds no secrets.
+
+| Choice | Input | What the app does |
+| --- | --- | --- |
+| Run locally (Linux only) | Instance name, root directory | Picks a free port once and keeps it. Starts `leucobryum jar:start --no-browser --mode local --instance <name> --root <dir> --port <port>`. Opening the instance again starts the runner with the same arguments. |
+| Connect to a remote runner | Instance name, IP address (port optional, default 8000) | Opens `http://<address>/`. Starts and stops nothing. |
+
+The runner creates the database `jar_<name>` and the directory layout, and applies the migrations (see the runner's README, section Architecture).
+Instance settings such as the Jira credentials go in `<root>/.jar/.env`.
+Closing the window, or switching instance, stops the runner this app started.
 
 ## Settings (environment)
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `JAR_BIN` | next to this binary, then `PATH` | Runner binary |
-| `JAR_PORT` | `8000` | Port of the web UI (same as `SERVER_PORT`) |
-| `JAR_DIR` | current directory | Working directory of the runner (where `.env` is) |
+| `JAR_DIR` | current directory | Working directory of the runner. It holds the base `.env` (`DATABASE_URL` of the Postgres server) and the built frontend. |
 
-If a runner already listens on the port, the window uses it and does not stop it on exit.
+If a runner already listens on the instance's port, the window uses it and does not stop it on exit.
 
-Postgres must be running. The runner reads its `.env` from `JAR_DIR`.
+Postgres must be running. A local instance uses the server in `DATABASE_URL`.
 
 ## Deployment status and open steps
 
@@ -35,8 +52,8 @@ The `.deb` and the AppImage contain the shell and the runner binary only. These 
 | Part | Current state | Gap |
 | --- | --- | --- |
 | Postgres | `compose.yaml` of the runner (port 5433). `DATABASE_URL` is in `.env`. | Not bundled. The user starts it by hand. |
-| `.env` | Read from `JAR_DIR` (default: current directory). | A menu launch has no useful working directory. |
-| Migrations | Compiled into the runner. `migrate` applies them. | Nothing runs `migrate` on first start. |
+| `.env` | Base `.env` from `JAR_DIR`, plus `<root>/.jar/.env` per instance. | A menu launch has no useful `JAR_DIR`. |
+| Migrations | Compiled into the runner. `jar:start --instance` applies them. | None. |
 | Frontend assets | `public/build` and `resources/views` of the runner. | Not in the bundle. Check whether the runner finds them outside its repository. |
 | Agents | Child processes of the runner (`claude -p` in a git worktree). | They need `claude`, `git`, `glab` and, optionally, `docker` on the machine. |
 
@@ -45,8 +62,8 @@ Agents are not separate deployable units. They run on the user's machine and use
 Open steps for an installable app:
 
 1. **Postgres.** Add it as a package dependency, or let the shell start the compose container. Alternative: change the runner to SQLite.
-2. **Config.** Set `JAR_DIR` to `~/.config/claude-code/`. On first run, create `.env` there and run `key:generate`. Add a first-run screen for the `JIRA_*` values.
-3. **Migrate.** Run `leucobryum migrate` before `jar:start`.
+2. **Config.** Done in part: each instance has `<root>/.jar/.env`. Still open: a base `.env` with `DATABASE_URL` and `APP_KEY` outside the repository, and a first-run screen for the `JIRA_*` values.
+3. **Migrate.** Done: `jar:start --instance` creates the database and migrates it.
 4. **Assets.** Verify where the runner looks for `public/build`. If it looks in the working directory, put the assets in the bundle resources and set the working directory.
 5. **Prerequisites.** List `claude`, `git`, `glab` and `docker` in `Depends` or `Recommends` of the `.deb`. Or check for them at start-up and show an error.
 

@@ -1,7 +1,10 @@
 //! Desktop window for leucobryum.
 //!
-//! Starts the runner (`jar:start`), waits until the web UI answers, then points the window at it.
-//! When the window closes, the runner and all its children are stopped.
+//! The start page lists saved instances. A local instance starts `leucobryum jar:start` with its name, root
+//! and port, a remote one only opens its address. The window then shows the runner's web UI.
+//! Switching instance or closing the window stops the runner this app started, and its children.
+
+mod instances;
 
 use std::net::{SocketAddr, TcpStream};
 use std::os::unix::process::CommandExt;
@@ -10,9 +13,14 @@ use std::process::{Child, Command};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use tauri::{Manager, RunEvent};
+use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+use tauri::{AppHandle, Manager, RunEvent, State};
 
+use instances::{Instance, Store, Target};
+
+/// The runner this app started for the open instance, if any.
 struct Runner(Mutex<Option<Child>>);
+struct Instances(Mutex<Store>);
 
 /// Where to find the runner binary: `JAR_BIN`, next to this executable, then `PATH`.
 fn runner_bin() -> PathBuf {
@@ -31,26 +39,33 @@ fn runner_bin() -> PathBuf {
     "leucobryum".into()
 }
 
-fn port() -> u16 {
-    std::env::var("JAR_PORT")
-        .ok()
-        .and_then(|p| p.parse().ok())
-        .unwrap_or(8000)
-}
-
-fn up(port: u16) -> bool {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+fn up(addr: SocketAddr) -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
 }
 
+fn local(port: u16) -> SocketAddr {
+    SocketAddr::from(([127, 0, 0, 1], port))
+}
+
 /// Start the runner in its own process group, so one signal stops it and its children.
-/// Skipped when something already listens on the port (a runner started by hand).
-fn spawn_runner(port: u16) -> std::io::Result<Option<Child>> {
-    if up(port) {
+/// Nothing starts when something already listens on the port (a runner started by hand).
+fn spawn_runner(name: &str, root: &str, port: u16) -> std::io::Result<Option<Child>> {
+    if up(local(port)) {
         return Ok(None);
     }
     let mut cmd = Command::new(runner_bin());
-    cmd.arg("jar:start").process_group(0);
+    cmd.args([
+        "jar:start",
+        "--no-browser",
+        "--mode",
+        "local",
+        "--instance",
+        name,
+        "--root",
+        root,
+    ])
+    .args(["--port", &port.to_string()])
+    .process_group(0);
     if let Some(dir) = std::env::var_os("JAR_DIR") {
         cmd.current_dir(dir);
     }
@@ -70,29 +85,162 @@ fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
-fn main() {
-    let port = port();
-    let app = tauri::Builder::default()
-        .setup(move |app| {
-            let child = spawn_runner(port)?;
-            app.manage(Runner(Mutex::new(child)));
+fn stop_runner(runner: &Runner) {
+    if let Some(mut child) = runner.0.lock().unwrap().take() {
+        stop(&mut child);
+    }
+}
 
-            let window = app.get_webview_window("main").expect("main window");
-            std::thread::spawn(move || {
-                let deadline = Instant::now() + Duration::from_secs(90);
-                while Instant::now() < deadline {
-                    if up(port) {
-                        let url = url::Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
-                        let _ = window.navigate(url);
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_millis(300));
-                }
-                let _ = window.eval(
-                    "document.getElementById('msg').outerHTML = '<div id=\"err\">Runner did not start within 90 s.\\nCheck that leucobryum is installed (JAR_BIN) and Postgres is up.</div>'",
-                );
+#[derive(serde::Serialize)]
+struct Overview {
+    instances: Vec<Instance>,
+    last: Option<String>,
+    home: Option<String>,
+}
+
+#[tauri::command]
+fn list_instances(store: State<Instances>) -> Overview {
+    let store = store.0.lock().unwrap();
+    Overview {
+        instances: store.instances.clone(),
+        last: store.last.clone(),
+        home: std::env::var("HOME").ok(),
+    }
+}
+
+#[tauri::command]
+fn add_local(store: State<Instances>, name: String, root: String) -> Result<(), String> {
+    let root = root.trim();
+    if root.is_empty() {
+        return Err("Enter a root directory.".into());
+    }
+    let port = instances::free_port()?;
+    store.0.lock().unwrap().add(Instance {
+        name,
+        target: Target::Local {
+            root: root.to_string(),
+            port,
+        },
+    })
+}
+
+#[tauri::command]
+fn add_remote(store: State<Instances>, name: String, address: String) -> Result<(), String> {
+    let address = instances::normalize_address(&address)?;
+    store.0.lock().unwrap().add(Instance {
+        name,
+        target: Target::Remote { address },
+    })
+}
+
+#[tauri::command]
+fn remove_instance(store: State<Instances>, name: String) -> Result<(), String> {
+    store.0.lock().unwrap().remove(&name)
+}
+
+/// Starts a local runner or checks a remote one, then shows its web UI in the window.
+#[tauri::command]
+async fn open_instance(app: AppHandle, name: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || open_blocking(&app, &name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn open_blocking(app: &AppHandle, name: &str) -> Result<(), String> {
+    let instance = app
+        .state::<Instances>()
+        .0
+        .lock()
+        .unwrap()
+        .get(name)
+        .cloned()
+        .ok_or("Unknown instance.")?;
+    stop_runner(&app.state::<Runner>());
+
+    let (addr, wait) = match &instance.target {
+        Target::Local { root, port } => {
+            let child = spawn_runner(name, root, *port).map_err(|e| {
+                format!(
+                    "Cannot start {}: {e}\nSet JAR_BIN to the runner binary.",
+                    runner_bin().display()
+                )
+            })?;
+            *app.state::<Runner>().0.lock().unwrap() = child;
+            (format!("127.0.0.1:{port}"), Duration::from_secs(90))
+        }
+        Target::Remote { address } => (address.clone(), Duration::from_secs(5)),
+    };
+
+    let socket = addr.parse::<SocketAddr>().ok();
+    let deadline = Instant::now() + wait;
+    loop {
+        if reachable(&addr, socket) {
+            break;
+        }
+        if Instant::now() > deadline {
+            stop_runner(&app.state::<Runner>());
+            return Err(match instance.target {
+                Target::Local { .. } => "The runner did not start within 90 s. Check that Postgres is up and DATABASE_URL is set.".into(),
+                Target::Remote { .. } => format!("Nothing answers on {addr}."),
             });
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+
+    app.state::<Instances>().0.lock().unwrap().set_last(name)?;
+    let url = url::Url::parse(&format!("http://{addr}/")).map_err(|e| e.to_string())?;
+    app.get_webview_window("main")
+        .ok_or("No window.")?
+        .navigate(url)
+        .map_err(|e| e.to_string())
+}
+
+fn reachable(addr: &str, socket: Option<SocketAddr>) -> bool {
+    match socket {
+        Some(s) => up(s),
+        None => std::net::ToSocketAddrs::to_socket_addrs(addr)
+            .map(|mut a| a.any(up))
+            .unwrap_or(false),
+    }
+}
+
+/// Stops the local runner and shows the start page with the instance list.
+fn show_instances(app: &AppHandle) {
+    stop_runner(&app.state::<Runner>());
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.navigate(url::Url::parse("tauri://localhost/index.html?choose=1").unwrap());
+    }
+}
+
+fn main() {
+    let app = tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            list_instances,
+            add_local,
+            add_remote,
+            remove_instance,
+            open_instance
+        ])
+        .setup(|app| {
+            let path = app.path().app_config_dir()?.join("instances.json");
+            app.manage(Instances(Mutex::new(Store::load(&path))));
+            app.manage(Runner(Mutex::new(None)));
+
+            let switch = MenuItemBuilder::with_id("instances", "Switch instance…")
+                .accelerator("CmdOrCtrl+Shift+I")
+                .build(app)?;
+            let file = SubmenuBuilder::new(app, "File")
+                .item(&switch)
+                .quit()
+                .build()?;
+            app.set_menu(MenuBuilder::new(app).item(&file).build()?)?;
             Ok(())
+        })
+        .on_menu_event(|app, event| {
+            if event.id() == "instances" {
+                let app = app.clone();
+                std::thread::spawn(move || show_instances(&app));
+            }
         })
         .build(tauri::generate_context!())
         .expect("build app");
@@ -100,9 +248,7 @@ fn main() {
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
             if let Some(runner) = handle.try_state::<Runner>() {
-                if let Some(child) = runner.0.lock().unwrap().as_mut() {
-                    stop(child);
-                }
+                stop_runner(&runner);
             }
         }
     });
