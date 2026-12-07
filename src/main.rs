@@ -42,8 +42,15 @@ fn runner_bin() -> PathBuf {
     "leucobryum".into()
 }
 
+/// How long one probe of a remote runner waits. The start page retries; see `Launcher.vue`.
+const REMOTE_CHECK_TIMEOUT: Duration = Duration::from_secs(1);
+
 fn up(addr: SocketAddr) -> bool {
-    TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
+    up_within(addr, Duration::from_millis(300))
+}
+
+fn up_within(addr: SocketAddr, timeout: Duration) -> bool {
+    TcpStream::connect_timeout(&addr, timeout).is_ok()
 }
 
 fn local(port: u16) -> SocketAddr {
@@ -142,6 +149,23 @@ fn add_remote(store: State<Instances>, name: String, address: String) -> Result<
 #[tauri::command]
 fn remove_instance(store: State<Instances>, name: String) -> Result<(), String> {
     store.0.lock().unwrap().remove(&name)
+}
+
+/// Whether something answers on the saved address of a remote instance.
+#[tauri::command]
+async fn check_remote(store: State<'_, Instances>, name: String) -> Result<bool, String> {
+    let address = match store.0.lock().unwrap().get(&name).map(|i| i.target.clone()) {
+        Some(Target::Remote { address }) => address,
+        _ => return Err("Not a remote instance.".into()),
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let found = std::net::ToSocketAddrs::to_socket_addrs(&address);
+        found
+            .map(|mut a| a.any(|s| up_within(s, REMOTE_CHECK_TIMEOUT)))
+            .unwrap_or(false)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Starts a local runner or checks a remote one, then shows its web UI in the window.
@@ -251,7 +275,8 @@ fn main() {
             add_local,
             add_remote,
             remove_instance,
-            open_instance
+            open_instance,
+            check_remote
         ])
         .setup(|app| {
             let path = app.path().app_config_dir()?.join("instances.json");
@@ -272,14 +297,14 @@ fn main() {
             let window = app.get_webview_window("main").ok_or("no main window")?;
             app.manage(StartUrl(window.url()?));
 
-            let switch = MenuItemBuilder::with_id("instances", "Switch instance…")
+            /*let switch = MenuItemBuilder::with_id("instances", "Switch instance…")
                 .accelerator("CmdOrCtrl+Shift+I")
                 .build(app)?;
             let file = SubmenuBuilder::new(app, "File")
                 .item(&switch)
                 .quit()
                 .build()?;
-            app.set_menu(MenuBuilder::new(app).item(&file).build()?)?;
+            app.set_menu(MenuBuilder::new(app).item(&file).build()?)?;*/
             Ok(())
         })
         .on_menu_event(|app, event| {
