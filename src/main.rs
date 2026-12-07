@@ -42,6 +42,20 @@ fn runner_bin() -> PathBuf {
     "leucobryum".into()
 }
 
+/// Whether this machine can run a runner itself: Linux, with a runner binary to start. The start page offers local
+/// instances only then. `JAR_NO_LOCAL` turns it off by hand.
+fn local_runtime() -> bool {
+    if !cfg!(target_os = "linux") || std::env::var_os("JAR_NO_LOCAL").is_some() {
+        return false;
+    }
+    let bin = runner_bin();
+    if bin.components().count() > 1 {
+        return bin.is_file();
+    }
+    std::env::var_os("PATH")
+        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(&bin).is_file()))
+}
+
 /// How long one probe of a remote runner waits. The start page retries; see `Launcher.vue`.
 const REMOTE_CHECK_TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -108,6 +122,8 @@ struct Overview {
     home: Option<String>,
     /// False when `JAR_NO_AUTO_OPEN` is set: stay on the start page instead of reopening the last instance.
     auto_open: bool,
+    /// False when no runner can start here: the start page then offers remote instances only.
+    local_runtime: bool,
 }
 
 #[tauri::command]
@@ -118,6 +134,7 @@ fn list_instances(store: State<Instances>) -> Overview {
         last: store.last.clone(),
         home: std::env::var("HOME").ok(),
         auto_open: std::env::var_os("JAR_NO_AUTO_OPEN").is_none(),
+        local_runtime: local_runtime(),
     }
 }
 
@@ -245,6 +262,10 @@ fn show_instances(app: &AppHandle) {
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::prctl(libc::PR_SET_NAME, c"jar-desktop".as_ptr());
+    }
     let app = tauri::Builder::default()
         // Runner pages show an instance switcher. The page cannot call the shell, so the shell hands it the list and
         // the address of the start page, which opens the chosen instance (`?open=<name>`).
