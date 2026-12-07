@@ -23,7 +23,7 @@ Install the system libraries (Debian/Ubuntu):
 
 ## Instances
 
-The app starts with a list of saved instances. The last opened one opens by default. **File > Switch instance** (Ctrl+Shift+I) returns to the list.
+The app starts with a list of saved instances. The last opened one opens by default (`make desktop` skips that and stays on the list). **File > Switch instance** (Ctrl+Shift+I) returns to the list.
 The list is stored in `instances.json` in the app config directory (`~/.config/io.github.adamfeiss.leucobryum/`). It holds no secrets.
 
 | Choice | Input | What the app does |

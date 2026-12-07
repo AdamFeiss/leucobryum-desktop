@@ -14,3 +14,7 @@ libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 signal-hook = "0.4.6"
+
+[features]
+# Serve the bundled ui/ instead of the dev server at devUrl. `cargo tauri build` enables it; plain `cargo run` needs it.
+custom-protocol = ["tauri/custom-protocol"]

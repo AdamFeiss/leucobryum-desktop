@@ -99,6 +99,8 @@ struct Overview {
     instances: Vec<Instance>,
     last: Option<String>,
     home: Option<String>,
+    /// False when `JAR_NO_AUTO_OPEN` is set: stay on the start page instead of reopening the last instance.
+    auto_open: bool,
 }
 
 #[tauri::command]
@@ -108,6 +110,7 @@ fn list_instances(store: State<Instances>) -> Overview {
         instances: store.instances.clone(),
         last: store.last.clone(),
         home: std::env::var("HOME").ok(),
+        auto_open: std::env::var_os("JAR_NO_AUTO_OPEN").is_none(),
     }
 }
 
