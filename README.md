@@ -77,13 +77,14 @@ For a shared team server, run the runner and Postgres on one host with `deploy/l
 GitHub Actions, in `.github/workflows/`:
 
 - **CI** (`ci.yml`): on every push to `master` and on pull requests. `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test`.
-- **Release** (`release.yml`): on a tag `vX.Y.Z`. It checks that the tag is on `master` and matches the version in `Cargo.toml` and `tauri.conf.json`. Then it builds the runner and the start page, runs `make bundle BUNDLES=deb`, and publishes the `.deb` and `SHA256SUMS` as a GitHub release. Only a version tag on `master` makes a release; the AppImage is not part of it. The release notes name the runner commit that was built. A manual run (Actions > Release > Run workflow) builds the bundles as a downloadable artifact and publishes nothing.
+- **Release** (`release.yml`): on a tag `vX.Y.Z`. It checks that the tag is on `master` and matches the version in `Cargo.toml` and `tauri.conf.json`. Then it builds the runner and the start page, runs `make bundle BUNDLES=deb`, and keeps the `.deb`, `SHA256SUMS` and the runner commit as the artifact `bundles`. It does not publish a GitHub release. A manual run (Actions > Release > Run workflow) builds the same artifact.
 
 To release:
 
 ```
 make release VERSION=0.2.0        # bumps the version, commits "Release 0.2.0", tags v0.2.0
-git push origin master v0.2.0     # the tag starts the pipeline
+git push origin master v0.2.0     # the tag starts the build
+gh release create v0.2.0 <files> --notes-file RELEASE_NOTES.md   # upload the .deb and SHA256SUMS by hand
 ```
 
 The runner repository is private. The release workflow needs a repository secret `RUNNER_REPO_TOKEN`: a fine-grained personal access token with read access to the contents of `AdamFeiss/leucobryum`.

@@ -1,7 +1,8 @@
 name: Release
 
 # Push a tag `vX.Y.Z` that points into master (`make release VERSION=X.Y.Z` makes it). The workflow builds the Debian
-# package with the start page and the runner and attaches it to a GitHub release. Nothing else makes a release.
+# package with the start page and the runner and keeps it as the artifact `bundles`. It does not publish a release:
+# download the artifact and upload it by hand (`gh release create`).
 #
 # The runner repository is private, so the workflow needs the secret RUNNER_REPO_TOKEN: a fine-grained personal access
 # token with read access to the contents of AdamFeiss/leucobryum.
@@ -47,7 +48,7 @@ jobs:
   bundle:
     name: Build the Debian package
     needs: verify
-    # `verify` is skipped for a manual run: that run builds, but does not publish.
+    # `verify` is skipped for a manual run: that run builds the same artifact.
     if: ${{ !cancelled() && (needs.verify.result == 'success' || needs.verify.result == 'skipped') }}
     runs-on: ubuntu-24.04
     steps:
@@ -101,24 +102,3 @@ jobs:
           path: |
             dist/*
             runner-commit.txt
-
-  publish:
-    name: Publish the release
-    needs: bundle
-    if: github.ref_type == 'tag'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with: { name: bundles }
-      - name: Create the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "$GITHUB_REF_NAME" \
-            --generate-notes \
-            --notes "Bundled $(cat runner-commit.txt)." \
-            dist/*
