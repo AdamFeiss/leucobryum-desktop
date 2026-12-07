@@ -21,6 +21,10 @@ Install the system libraries (Debian/Ubuntu):
 | `make build` | Release binary in `target/release/`. |
 | `make bundle` | Builds the runner too, then `.deb` and AppImage (needs `cargo install tauri-cli --version '^2'`). |
 
+## Windows
+
+The shell builds on Windows (NSIS installer, `cargo tauri build --bundles nsis`). The runner needs Linux (`/proc`, process groups), so the Windows app offers remote instances only: `local_runtime` is false there. CI builds and tests it on `windows-latest`. The installer is not signed, so Windows SmartScreen warns on first start.
+
 ## Instances
 
 The app starts with a list of saved instances. The last opened one opens by default (`make desktop` skips that and stays on the list). **File > Switch instance** (Ctrl+Shift+I) returns to the list.
@@ -76,8 +80,8 @@ For a shared team server, run the runner and Postgres on one host with `deploy/l
 
 GitHub Actions, in `.github/workflows/`:
 
-- **CI** (`ci.yml`): on every push to `master` and on pull requests. `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test`.
-- **Release** (`release.yml`): on a tag `vX.Y.Z`. It checks that the tag is on `master` and matches the version in `Cargo.toml` and `tauri.conf.json`. Then it builds the runner and the start page, runs `make bundle BUNDLES=deb`, and keeps the `.deb`, `SHA256SUMS` and the runner commit as the artifact `bundles`. It does not publish a GitHub release. A manual run (Actions > Release > Run workflow) builds the same artifact.
+- **CI** (`ci.yml`): on every push to `master` and on pull requests. `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test`, on Linux and on Windows.
+- **Release** (`release.yml`): on a tag `vX.Y.Z`. It checks that the tag is on `master` and matches the version in `Cargo.toml` and `tauri.conf.json`. Then it builds the runner and the start page, runs `make bundle BUNDLES=deb`, and keeps the `.deb`, `SHA256SUMS` and the runner commit as the artifact `bundles`. It does not publish a GitHub release. The job `bundle-windows` builds the NSIS installer the same way, as the artifact `bundles-windows`. A manual run (Actions > Release > Run workflow) builds the same artifacts.
 
 To release:
 

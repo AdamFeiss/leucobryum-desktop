@@ -29,3 +29,21 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --features custom-protocol -- -D warnings
       - run: cargo test --features custom-protocol
+
+  windows:
+    name: Rust (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: clippy }
+      - uses: Swatinem/rust-cache@v2
+        with: { cache-on-failure: true }
+      - run: mkdir -p ui && touch ui/index.html # the start page is built in the runner repository
+      - run: cargo clippy --all-targets --features custom-protocol -- -D warnings
+      - run: cargo test --features custom-protocol

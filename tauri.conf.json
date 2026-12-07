@@ -13,8 +13,8 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "appimage"],
-    "icon": ["icons/icon.png"],
+    "targets": ["deb", "appimage", "nsis"],
+    "icon": ["icons/icon.png", "icons/icon.ico"],
     "category": "DeveloperTool"
   }
 }

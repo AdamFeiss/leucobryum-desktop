@@ -102,3 +102,60 @@ jobs:
           path: |
             dist/*
             runner-commit.txt
+
+  bundle-windows:
+    name: Build the Windows installer
+    needs: verify
+    if: ${{ !cancelled() && (needs.verify.result == 'success' || needs.verify.result == 'skipped') }}
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      # Only the start page comes from the runner repository. The installer holds the desktop shell and no runner:
+      # the runner needs Linux, so a Windows install connects to remote runners.
+      - name: Check out the runner
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.RUNNER_REPO }}
+          ref: ${{ inputs.runner_ref || 'master' }}
+          token: ${{ secrets.RUNNER_REPO_TOKEN }}
+          path: runner
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: runner/package-lock.json
+      - uses: Swatinem/rust-cache@v2
+        with: { cache-on-failure: true }
+
+      - name: Build the start page
+        working-directory: runner
+        run: npm ci && npm run build:launcher
+      - run: cp -r runner/dist-launcher ui
+
+      - name: Install the Tauri CLI
+        run: cargo install tauri-cli --version '^2' --locked
+
+      - run: cargo tauri build --bundles nsis
+
+      - name: Collect the files
+        run: |
+          mkdir dist
+          cp target/release/bundle/nsis/*.exe dist/
+          cd dist
+          for f in *; do mv "$f" "$(echo "$f" | tr ' ' '-')" 2>/dev/null || true; done
+          sha256sum * > SHA256SUMS
+          echo "runner: $(git -C ../runner rev-parse HEAD)" > ../runner-commit.txt
+          ls -la
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundles-windows
+          path: |
+            dist/*
+            runner-commit.txt

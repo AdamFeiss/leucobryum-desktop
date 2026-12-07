@@ -7,6 +7,7 @@
 mod instances;
 
 use std::net::{SocketAddr, TcpStream};
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command};
@@ -87,14 +88,22 @@ fn spawn_runner(name: &str, root: &str, port: u16) -> std::io::Result<Option<Chi
         "--root",
         root,
     ])
-    .args(["--port", &port.to_string()])
-    .process_group(0);
+    .args(["--port", &port.to_string()]);
+    #[cfg(unix)]
+    cmd.process_group(0);
     if let Some(dir) = std::env::var_os("JAR_DIR") {
         cmd.current_dir(dir);
     }
     cmd.spawn().map(Some)
 }
 
+#[cfg(not(unix))]
+fn stop(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(unix)]
 fn stop(child: &mut Child) {
     unsafe { libc::kill(-(child.id() as i32), libc::SIGTERM) };
     let deadline = Instant::now() + Duration::from_secs(8);
@@ -131,7 +140,9 @@ fn list_instances(store: State<Instances>) -> Overview {
     Overview {
         instances: store.instances.clone(),
         last: store.last.clone(),
-        home: std::env::var("HOME").ok(),
+        home: std::env::var("HOME")
+            .or_else(|_| std::env::var("USERPROFILE"))
+            .ok(),
         auto_open: std::env::var_os("JAR_NO_AUTO_OPEN").is_none(),
         local_runtime: local_runtime(),
     }
@@ -303,17 +314,20 @@ fn main() {
             app.manage(Instances(Mutex::new(Store::load(&path))));
             app.manage(Runner(Mutex::new(None)));
             // Ctrl+C or SIGTERM kill the app before `RunEvent::Exit`, which would leave the runner behind.
-            let handle = app.handle().clone();
-            let mut signals = signal_hook::iterator::Signals::new([
-                signal_hook::consts::SIGINT,
-                signal_hook::consts::SIGTERM,
-            ])?;
-            std::thread::spawn(move || {
-                if signals.forever().next().is_some() {
-                    stop_runner(&handle.state::<Runner>());
-                    handle.exit(0);
-                }
-            });
+            #[cfg(unix)]
+            {
+                let handle = app.handle().clone();
+                let mut signals = signal_hook::iterator::Signals::new([
+                    signal_hook::consts::SIGINT,
+                    signal_hook::consts::SIGTERM,
+                ])?;
+                std::thread::spawn(move || {
+                    if signals.forever().next().is_some() {
+                        stop_runner(&handle.state::<Runner>());
+                        handle.exit(0);
+                    }
+                });
+            }
             let window = app.get_webview_window("main").ok_or("no main window")?;
             app.manage(StartUrl(window.url()?));
 
